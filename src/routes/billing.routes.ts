@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { RedisService } from '../redis/redis.service';
 import { requireStaffRole, StaffJwtPayload } from '../middleware/rbac.middleware';
 import { sendInternalError } from '../services/http_errors';
+import { matchExistingSmsForTrx } from './sms.routes';
 import { SupabaseAuthVerificationError, verifySupabaseAccessToken } from '../services/supabase_auth.service';
 
 const CheckoutSchema = z.object({
@@ -386,8 +387,23 @@ export const billingRoutes: FastifyPluginAsync<{ db: Pool; redis: RedisService }
 
         await client.query('COMMIT');
 
+        // The learner's SMS may already be in the inbox (forwarder is faster than people).
+        let autoVerified = false;
+        if (trxStatus === 'pending' && trimmedTrxId) {
+          try {
+            autoVerified = Boolean(await matchExistingSmsForTrx(db, paymentMethod, trimmedTrxId));
+          } catch (err) {
+            req.log.warn({ err }, 'SMS auto-match at checkout failed; left for review');
+          }
+          if (autoVerified) {
+            subInsert.rows[0].status = 'active';
+            trxInsert.rows[0].status = 'verified';
+          }
+        }
+
         return reply.status(201).send({
           success: true,
+          autoVerified,
           checkoutMode,
           subscription: {
             ...subInsert.rows[0],
@@ -602,10 +618,27 @@ export const billingRoutes: FastifyPluginAsync<{ db: Pool; redis: RedisService }
               pt.reviewed_by_email AS "reviewedByEmail",
               pt.reviewed_at AS "reviewedAt",
               pt.review_note AS "reviewNote",
-              pt.created_at AS "createdAt"
+              pt.created_at AS "createdAt",
+              CASE
+                WHEN sms.id IS NULL THEN 'none'
+                WHEN sms.matched_transaction_id = pt.id THEN 'matched'
+                WHEN sms.matched_transaction_id IS NOT NULL THEN 'duplicate'
+                WHEN sms.amount_bdt < pt.amount_bdt THEN 'amount_short'
+                WHEN sms.balance_chain_ok = false THEN 'suspicious'
+                ELSE 'found'
+              END AS "smsMatch",
+              sms.id AS "smsId"
             FROM public.payment_transactions pt
             LEFT JOIN public.users u ON u.id = pt.user_id
             LEFT JOIN public.subscription_plans sp ON sp.slug = pt.plan_slug
+            LEFT JOIN LATERAL (
+              SELECT s.id, s.amount_bdt, s.matched_transaction_id, s.balance_chain_ok
+                FROM public.payment_sms_inbox s
+               WHERE s.matched_transaction_id = pt.id
+                  OR (s.wallet = pt.payment_method AND upper(s.trx_id) = upper(pt.provider_trx_id))
+               ORDER BY (s.matched_transaction_id = pt.id) DESC NULLS LAST
+               LIMIT 1
+            ) sms ON true
             ${whereSql}
             ORDER BY CASE WHEN pt.status = 'pending' THEN 0 ELSE 1 END, pt.created_at DESC
             LIMIT $${limitIdx};`,

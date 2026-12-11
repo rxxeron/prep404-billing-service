@@ -12,6 +12,7 @@ import { RedisService } from './redis/redis.service';
 import { sendInternalError } from './services/http_errors';
 import { billingRoutes } from './routes/billing.routes';
 import { gatewayRoutes } from './routes/gateway.routes';
+import { smsRoutes } from './routes/sms.routes';
 
 for (const p of [path.resolve(process.cwd(), '.env'), path.resolve(__dirname, '../.env')]) {
   if (fs.existsSync(p)) {
@@ -129,6 +130,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.decorate('redisService', redisService);
   await app.register(billingRoutes, routeOptions);
   await app.register(gatewayRoutes, routeOptions);
+  await app.register(smsRoutes, routeOptions);
 
   return app;
 }
