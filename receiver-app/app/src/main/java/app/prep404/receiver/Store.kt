@@ -61,6 +61,9 @@ class Store private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "receiver.
 
     fun clear() = writableDatabase.delete("sms", null, null)
 
+    /** SMS of the other wallet, kept before this phone knew which wallet it is for. They never leave the phone. */
+    fun dropOtherWallets(wallet: String) = writableDatabase.delete("sms", "wallet != ?", arrayOf(wallet))
+
     /** matched only ever goes from 0 to 1: an older upload result must not undo a match the server reported since. */
     private fun update(id: Long, status: String, note: String?, matched: Boolean) {
         writableDatabase.execSQL(

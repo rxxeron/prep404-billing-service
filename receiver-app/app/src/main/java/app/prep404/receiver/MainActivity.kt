@@ -15,6 +15,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
+import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
 /**
@@ -29,6 +30,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
         store = Store.get(this)
+        current = WeakReference(this)
         if (checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECEIVE_SMS), 1)
         }
@@ -95,9 +97,13 @@ class MainActivity : Activity() {
             if (id != attempt) return@execute
             val message = settle(outcome)
             runOnUiThread {
-                if (isDestroyed || id != attempt) return@runOnUiThread
-                save.isEnabled = true
-                if (message == null) show() else status.text = message
+                if (id != attempt) return@runOnUiThread
+                if (message == null) {
+                    // the screen may have been rebuilt (say, the phone was turned) while this ran: update the live one
+                    live()?.show()
+                } else if (!isDestroyed) {
+                    save.isEnabled = true; status.text = message
+                }
             }
         }
     }
@@ -111,8 +117,7 @@ class MainActivity : Activity() {
             sameToken && settings.keyRegistered -> ApiResult(200, null)   // only the details are left to load
             sameToken -> sendKey()   // the last try may have reached the server: offer the same key again
             else -> {
-                settings.nextGeneration()
-                settings.serverUrl = url; settings.token = token; settings.authError = null; settings.keyRegistered = false
+                settings.startRegistration(url, token)
                 // a new key for this registration; the server keeps its public half and refuses unsigned requests from then on
                 if (runCatching { DeviceKey.create() }.isSuccess) sendKey() else ApiResult(-1, null)
             }
@@ -141,11 +146,15 @@ class MainActivity : Activity() {
         val r = o.details
         if (r.ok) {
             val d = r.json!!.getJSONObject("device")
-            settings.deviceLabel = d.optString("label"); settings.deviceWallet = d.optString("wallet")
+            val wallet = d.optString("wallet")
+            settings.deviceLabel = d.optString("label"); settings.deviceWallet = wallet
+            store.dropOtherWallets(wallet)   // SMS of the other wallet caught during setup stay on the phone and are deleted
             UploadWorker.schedulePeriodic(applicationContext); UploadWorker.kick(applicationContext)
             return null
         }
         if (o.key.ok && transient(r)) return "This phone is registered, but its details didn't load. Check the internet connection and press Save and check again."
+        // the server took the key, so keep it: a refusal of the next step doesn't mean the server let the key go
+        if (o.key.ok) return "This phone's key was accepted, but the next check failed: ${failureText(r)} Press Save and check to try again. If it keeps failing, ask an admin to reset this phone."
         // no answer to the key step: the server may have taken the key, so keep the token and key and offer the same key next time
         if (transient(o.key)) return "Couldn't reach the server. Check the internet connection and press Save and check again."
         settings.token = null; settings.keyRegistered = false; DeviceKey.delete()
@@ -235,7 +244,7 @@ class MainActivity : Activity() {
         val id = ++attempt
         io.execute {
             UploadWorker.cancel(applicationContext); settings.forget(); store.clear()
-            runOnUiThread { if (!isDestroyed && id == attempt) show() }
+            runOnUiThread { if (id == attempt) live()?.show() }
         }
     }
 
@@ -244,5 +253,8 @@ class MainActivity : Activity() {
         private val io = Executors.newSingleThreadExecutor()
         /** The newest register or remove action; an older one's answer is dropped. Only changed on the UI thread. */
         @Volatile private var attempt = 0L
+        /** The newest copy of this screen, so an answer that comes back after the screen was rebuilt still shows. */
+        private var current: WeakReference<MainActivity>? = null
+        private fun live(): MainActivity? = current?.get()?.takeIf { !it.isDestroyed }
     }
 }

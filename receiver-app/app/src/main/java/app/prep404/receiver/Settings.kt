@@ -46,11 +46,20 @@ class Settings(ctx: Context) {
     /** The phone's key was accepted by the server for the token saved now (so a retry must not make a new key). */
     var keyRegistered: Boolean
         get() = prefs.getBoolean("key_registered", false)
-        set(v) = prefs.edit().putBoolean("key_registered", v).apply()
+        set(v) { prefs.edit().putBoolean("key_registered", v).commit() }
 
     /** Goes up on every removal and new registration, so an upload that started before one stops instead of carrying on. */
     val generation: Long get() = prefs.getLong("generation", 0)
     fun nextGeneration() { prefs.edit().putLong("generation", generation + 1).commit() }
+
+    /**
+     * Start a new registration with this address and token. Written to disk before the key is sent, so if the app is
+     * killed after the server takes the key, the next Save and check finds the same token and offers the same key again.
+     */
+    fun startRegistration(url: String, newToken: String) {
+        prefs.edit().putLong("generation", generation + 1).putString("server_url", url.trimEnd('/'))
+            .putString("token", encrypt(newToken)).remove("auth_error").putBoolean("key_registered", false).commit()
+    }
 
     val registered: Boolean get() = token != null && deviceWallet != null
 

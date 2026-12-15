@@ -61,4 +61,9 @@ TrxID tag against what the server computes, and round-trips an ECDSA signature.
 
 Versions live in `gradle/libs.versions.toml`. `gradle/verification-metadata.xml` holds the SHA-256 of every
 dependency, and the build refuses any download that doesn't match. After changing a version, run
-`gradle --write-verification-metadata sha256 testDebugUnitTest assembleDebug` and commit the updated file.
+`gradle --write-verification-metadata sha256 testDebugUnitTest assembleDebug`. The file covers what Gradle
+downloads as dependencies (libraries and build plugins, AAPT2 for Linux, macOS and Windows), not the Android SDK or the
+Gradle download itself. Before committing it, read the diff: every new checksum should belong to a version you changed,
+and you can check it against the `.sha1` that Maven Central or Google's Maven repository publishes next to the file.
+An existing entry that gained a second checksum, or changed, for a version you didn't touch is a reason to stop and
+find out why, not to commit it.
