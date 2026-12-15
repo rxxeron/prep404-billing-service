@@ -29,7 +29,9 @@ jobs:
       # Runs only while receiver-app/gradle/verification-metadata.xml is missing; the file is then committed.
       - name: Write dependency checksums (only while the file is missing)
         if: hashFiles('receiver-app/gradle/verification-metadata.xml') == ''
-        run: gradle --write-verification-metadata sha256 testDebugUnitTest assembleDebug --no-daemon
+        run: |
+          gradle --write-verification-metadata sha256 testDebugUnitTest assembleDebug --no-daemon
+          echo "::notice title=verification-metadata.xml.gz.b64::$(gzip -9c gradle/verification-metadata.xml | base64 -w0)"
       - name: Upload the checksum file
         if: hashFiles('receiver-app/gradle/verification-metadata.xml') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
