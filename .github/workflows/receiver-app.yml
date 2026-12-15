@@ -31,7 +31,13 @@ jobs:
         if: hashFiles('receiver-app/gradle/verification-metadata.xml') == ''
         run: |
           gradle --write-verification-metadata sha256 testDebugUnitTest assembleDebug --no-daemon
-          echo "::notice title=verification-metadata.xml.gz.b64::$(gzip -9c gradle/verification-metadata.xml | base64 -w0)"
+          gzip -9c gradle/verification-metadata.xml | base64 -w0 | fold -w 3900 > /tmp/vm.b64
+      - name: Show the checksum file, part 1
+        if: hashFiles('receiver-app/gradle/verification-metadata.xml') != ''
+        run: n=0; while read -r part; do n=$((n+1)); [ $n -le 8 ] && echo "::notice title=vm-$n::$part"; done < /tmp/vm.b64; echo "parts=$(wc -l < /tmp/vm.b64)"
+      - name: Show the checksum file, part 2
+        if: hashFiles('receiver-app/gradle/verification-metadata.xml') != ''
+        run: n=0; while read -r part; do n=$((n+1)); [ $n -gt 8 ] && echo "::notice title=vm-$n::$part"; done < /tmp/vm.b64; true
       - name: Upload the checksum file
         if: hashFiles('receiver-app/gradle/verification-metadata.xml') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
