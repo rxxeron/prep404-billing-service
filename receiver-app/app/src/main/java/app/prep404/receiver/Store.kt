@@ -2,6 +2,7 @@ package app.prep404.receiver
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
@@ -42,7 +43,7 @@ class Store private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "receiver.
 
     fun pending(): List<QueuedSms> = query("status = 'pending'", "id ASC", 100)
     fun recent(): List<QueuedSms> = query(null, "id DESC", 100)
-    fun pendingCount(): Int = pending().size
+    fun pendingCount(): Int = DatabaseUtils.queryNumEntries(readableDatabase, "sms", "status = 'pending'").toInt()
 
     fun markSent(id: Long, matched: Boolean, note: String?) = update(id, "sent", note, matched)
     fun markRefused(id: Long, note: String) = update(id, "refused", note, false)
@@ -58,9 +59,12 @@ class Store private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "receiver.
 
     fun clear() = writableDatabase.delete("sms", null, null)
 
+    /** matched only ever goes from 0 to 1: an older upload result must not undo a match the server reported since. */
     private fun update(id: Long, status: String, note: String?, matched: Boolean) {
-        val v = ContentValues().apply { put("status", status); put("note", note); put("matched", if (matched) 1 else 0) }
-        writableDatabase.update("sms", v, "id = ?", arrayOf(id.toString()))
+        writableDatabase.execSQL(
+            "UPDATE sms SET status = ?, note = ?, matched = CASE WHEN matched = 1 OR ? = 1 THEN 1 ELSE 0 END WHERE id = ?",
+            arrayOf<Any?>(status, note, if (matched) 1 else 0, id),
+        )
     }
 
     private fun query(where: String?, order: String, limit: Int): List<QueuedSms> =

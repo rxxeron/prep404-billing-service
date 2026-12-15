@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -42,7 +44,22 @@ class MainActivity : Activity() {
 
     private fun show() = if (settings.registered) showList() else showRegister()
 
-    private fun column(): LinearLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 40, 40, 40) }
+    private fun column(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(40, 40, 40, 40)
+        // Android 15 draws the app behind the status and navigation bars, so pad the screen by their size
+        setOnApplyWindowInsetsListener { v, insets ->
+            val bars: IntArray = if (Build.VERSION.SDK_INT >= 30) {
+                val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+                intArrayOf(i.left, i.top, i.right, i.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                intArrayOf(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            }
+            v.setPadding(40 + bars[0], 40 + bars[1], 40 + bars[2], 40 + bars[3])
+            insets
+        }
+    }
     private fun text(s: String, size: Float = 16f) = TextView(this).apply { text = s; textSize = size; setPadding(0, 12, 0, 12) }
     private fun button(label: String, onClick: () -> Unit) = Button(this).apply { text = label; setOnClickListener { onClick() } }
 
@@ -54,34 +71,57 @@ class MainActivity : Activity() {
         val token = EditText(this).apply { hint = "Device token (starts with p404sms_)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
         val status = text("")
         root.addView(url); root.addView(token)
-        root.addView(button("Save and check") {
+        lateinit var save: Button
+        save = button("Save and check") {
             val t = token.text.toString().trim(); val u = url.text.toString().trim()
             if (!u.startsWith("https://")) { status.text = "The server address must start with https://"; return@button }
             if (!t.startsWith("p404sms_")) { status.text = "That doesn't look like a device token."; return@button }
             status.text = "Checking…"
+            save.isEnabled = false   // one check at a time, so an older answer can't undo a newer one
             io.execute {
-                settings.serverUrl = u; settings.token = t; settings.authError = null
-                // a new key for this registration; the server keeps its public half and refuses unsigned requests from then on
+                // same token, and the server already took this phone's key: only the details are left to load
+                val resume = settings.keyRegistered && settings.token == t && settings.serverUrl == u.trimEnd('/') && DeviceKey.exists()
                 val api = Api(settings)
-                val r = runCatching { DeviceKey.create(); api.registerKey() }.getOrElse { ApiResult(-1, null) }.let { k -> if (k.ok) api.recent() else k }
+                val key: ApiResult = if (resume) ApiResult(200, null) else {
+                    settings.nextGeneration()
+                    settings.serverUrl = u; settings.token = t; settings.authError = null; settings.keyRegistered = false
+                    // a new key for this registration; the server keeps its public half and refuses unsigned requests from then on
+                    runCatching { DeviceKey.create(); api.registerKey() }.getOrElse { ApiResult(-1, null) }
+                        .also { if (it.ok) settings.keyRegistered = true }
+                }
+                // the key is accepted; a dropped connection or a server hiccup here is retried, never a reason to drop the key
+                var r = if (key.ok) api.recent() else key
+                var tries = 1
+                while (key.ok && !r.ok && (r.status == 0 || r.status >= 500) && tries < 3) {
+                    Thread.sleep(2_000L * tries); r = api.recent(); tries++
+                }
+                val result = r
                 runOnUiThread {
-                    if (r.ok) {
-                        val d = r.json!!.getJSONObject("device")
-                        settings.deviceLabel = d.optString("label"); settings.deviceWallet = d.optString("wallet")
-                        UploadWorker.schedulePeriodic(this); UploadWorker.kick(this); show()
-                    } else {
-                        settings.token = null; DeviceKey.delete()
-                        status.text = when {
-                            r.status == -1 -> "This phone couldn't make a signing key. It needs Android 8 or newer with a working screen lock store."
-                            r.error == "key_already_registered" -> "This token is already tied to another phone's key. Ask an admin to reset this phone, then use the new token."
-                            r.status == 0 -> "Couldn't reach the server. Check the internet connection."
-                            r.status == 401 -> "The server doesn't know this token, or the phone was turned off by finance."
-                            else -> "The server said: ${r.error ?: r.status}"
+                    save.isEnabled = true
+                    when {
+                        result.ok -> {
+                            val d = result.json!!.getJSONObject("device")
+                            settings.deviceLabel = d.optString("label"); settings.deviceWallet = d.optString("wallet")
+                            UploadWorker.schedulePeriodic(this); UploadWorker.kick(this); show()
+                        }
+                        key.ok && (result.status == 0 || result.status >= 500) ->
+                            status.text = "This phone is registered, but its details didn't load. Check the internet connection and press Save and check again."
+                        else -> {
+                            settings.token = null; settings.keyRegistered = false; DeviceKey.delete()
+                            status.text = when {
+                                result.status == -1 -> "This phone couldn't make a signing key. It needs Android 8 or newer with a working screen lock store."
+                                result.error == "key_already_registered" -> "This token is already tied to another phone's key. Ask an admin to reset this phone, then use the new token."
+                                result.error == "invalid_server_url" -> "That server address isn't valid."
+                                result.status == 0 -> "Couldn't reach the server. Check the internet connection."
+                                result.status == 401 -> "The server doesn't know this token, or the phone was turned off by finance."
+                                else -> "The server said: ${result.error ?: result.status}"
+                            }
                         }
                     }
                 }
             }
-        })
+        }
+        root.addView(save)
         root.addView(status)
         setContentView(root)
     }
@@ -151,7 +191,7 @@ class MainActivity : Activity() {
     private fun confirmForget() {
         AlertDialog.Builder(this).setTitle("Remove this phone?")
             .setMessage("The token and the list on this phone are deleted. SMS that haven't been sent yet are lost. Finance should also turn the device off.")
-            .setPositiveButton("Remove") { _, _ -> settings.forget(); store.clear(); show() }
+            .setPositiveButton("Remove") { _, _ -> UploadWorker.cancel(this); settings.forget(); store.clear(); show() }
             .setNegativeButton("Cancel", null).show()
     }
 

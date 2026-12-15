@@ -37,7 +37,7 @@ object DeviceKey {
         Base64.encodeToString(keyStore().getCertificate(ALIAS).publicKey.encoded, Base64.NO_WRAP)
 
     fun sign(text: String): String {
-        val key = keyStore().getKey(ALIAS, null) as PrivateKey
+        val key = keyStore().getKey(ALIAS, null) as? PrivateKey ?: throw IllegalStateException("signing key missing")
         val sig = Signature.getInstance("SHA256withECDSA").apply { initSign(key); update(text.toByteArray(Charsets.UTF_8)) }
         return Base64.encodeToString(sig.sign(), Base64.NO_WRAP)
     }

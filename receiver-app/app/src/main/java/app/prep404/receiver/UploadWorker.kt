@@ -23,13 +23,16 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     override suspend fun doWork(): Result {
         val settings = Settings(applicationContext)
         if (!settings.registered || settings.authError != null) return Result.success()
+        val generation = settings.generation
         val store = Store.get(applicationContext)
         val api = Api(settings)
         val battery = (applicationContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager)
             ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
         var retry = false
         for (sms in store.pending()) {
+            if (settings.generation != generation) return Result.success()   // removed or registered again meanwhile
             val r = api.ingest(sms, battery)
+            if (settings.generation != generation) return Result.success()
             when {
                 r.ok && r.json?.optBoolean("accepted") == true ->
                     store.markSent(sms.id, matched = r.json.has("matchedPaymentId") && !r.json.isNull("matchedPaymentId"),
@@ -54,6 +57,11 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         }
 
         /** Safety net: look at the queue every 15 minutes even if nothing new arrives. */
+        /** The phone was removed: stop queued and periodic runs. */
+        fun cancel(ctx: Context) {
+            WorkManager.getInstance(ctx).run { cancelUniqueWork("upload"); cancelUniqueWork("upload-periodic") }
+        }
+
         fun schedulePeriodic(ctx: Context) {
             val req = PeriodicWorkRequestBuilder<UploadWorker>(15, TimeUnit.MINUTES).setConstraints(online).build()
             WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("upload-periodic", ExistingPeriodicWorkPolicy.KEEP, req)

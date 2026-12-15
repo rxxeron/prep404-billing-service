@@ -43,9 +43,22 @@ class Settings(ctx: Context) {
         get() = prefs.getLong("clock_offset", 0)
         set(v) = prefs.edit().putLong("clock_offset", v).apply()
 
+    /** The phone's key was accepted by the server for the token saved now (so a retry must not make a new key). */
+    var keyRegistered: Boolean
+        get() = prefs.getBoolean("key_registered", false)
+        set(v) = prefs.edit().putBoolean("key_registered", v).apply()
+
+    /** Goes up on every removal and new registration, so an upload that started before one stops instead of carrying on. */
+    val generation: Long get() = prefs.getLong("generation", 0)
+    fun nextGeneration() { prefs.edit().putLong("generation", generation + 1).commit() }
+
     val registered: Boolean get() = token != null && deviceWallet != null
 
-    fun forget() { prefs.edit().clear().apply(); DeviceKey.delete() }
+    fun forget() {
+        val next = generation + 1
+        prefs.edit().clear().putLong("generation", next).commit()
+        DeviceKey.delete()
+    }
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

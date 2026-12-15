@@ -3,6 +3,7 @@ package app.prep404.receiver
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.MalformedURLException
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -32,16 +33,26 @@ class Api(private val settings: Settings) {
     private fun send(method: String, path: String, body: String, retriedClock: Boolean = false): ApiResult {
         val token = settings.token ?: return ApiResult(401, JSONObject().put("error", "not_registered"))
         if (!DeviceKey.exists()) return ApiResult(401, JSONObject().put("error", "key_missing"))
-        val url = URL(settings.serverUrl + path)
+        val url = try { URL(settings.serverUrl + path) } catch (e: MalformedURLException) {
+            return ApiResult(400, JSONObject().put("error", "invalid_server_url"))
+        }
         if (url.protocol != "https") return ApiResult(400, JSONObject().put("error", "server_must_be_https"))
         val ts = System.currentTimeMillis() + settings.clockOffsetMs
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = method; connectTimeout = 15_000; readTimeout = 20_000; useCaches = false
-            setRequestProperty("x-device-token", token)
-            setRequestProperty("x-device-timestamp", ts.toString())
-            setRequestProperty("x-device-signature", DeviceKey.sign(RequestSigner.signedText(ts, method, path, body)))
-            setRequestProperty("accept", "application/json")
-            if (method == "POST") { doOutput = true; setRequestProperty("content-type", "application/json") }
+        // the key can be removed between exists() and here (phone removed mid-send): report it, don't crash
+        val signature = try { DeviceKey.sign(RequestSigner.signedText(ts, method, path, body)) } catch (e: Exception) {
+            return ApiResult(401, JSONObject().put("error", "key_missing"))
+        }
+        val conn = try {
+            (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = method; connectTimeout = 15_000; readTimeout = 20_000; useCaches = false
+                setRequestProperty("x-device-token", token)
+                setRequestProperty("x-device-timestamp", ts.toString())
+                setRequestProperty("x-device-signature", signature)
+                setRequestProperty("accept", "application/json")
+                if (method == "POST") { doOutput = true; setRequestProperty("content-type", "application/json") }
+            }
+        } catch (e: IOException) {
+            return ApiResult(0, JSONObject().put("error", "offline").put("message", e.message ?: "network error"))
         }
         return try {
             if (method == "POST") conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
