@@ -25,6 +25,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
         with:
           gradle-version: "8.14.3"
+      # One-time: records the checksum of every dependency so later builds refuse a changed download.
+      # Runs only while receiver-app/gradle/verification-metadata.xml is missing; the file is then committed.
+      - name: Write dependency checksums (only while the file is missing)
+        if: hashFiles('receiver-app/gradle/verification-metadata.xml') == ''
+        run: gradle --write-verification-metadata sha256 testDebugUnitTest assembleDebug --no-daemon
+      - name: Upload the checksum file
+        if: hashFiles('receiver-app/gradle/verification-metadata.xml') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verification-metadata
+          path: receiver-app/gradle/verification-metadata.xml
       - name: Unit tests and debug APK
         run: gradle testDebugUnitTest assembleDebug --no-daemon
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

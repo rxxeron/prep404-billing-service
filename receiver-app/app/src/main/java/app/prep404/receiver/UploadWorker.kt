@@ -29,22 +29,34 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         if (settings.generation != generation) return Result.success()
         val battery = (applicationContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager)
             ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
-        var retry = false
         for (sms in store.pending()) {
             if (settings.generation != generation) return Result.success()   // removed or registered again meanwhile
             val r = api.ingest(sms, battery)
             if (settings.generation != generation) return Result.success()
-            when {
-                r.ok && r.json?.optBoolean("accepted") == true ->
-                    store.markSent(sms.id, matched = r.json.has("matchedPaymentId") && !r.json.isNull("matchedPaymentId"),
-                        note = if (r.json.optBoolean("duplicate")) "server already had it" else null)
-                r.ok -> store.markRefused(sms.id, r.json?.optString("reason") ?: "refused")
-                r.status == 401 -> { settings.authError = r.error ?: "unauthenticated"; return Result.success() }
-                r.status == 400 -> store.markRefused(sms.id, r.error ?: "bad request")
-                else -> { store.bumpAttempts(sms.id, r.error ?: "server error ${r.status}"); retry = true; break }
+            when (record(store, settings, sms, r)) {
+                Next.CONTINUE -> Unit
+                Next.STOP -> return Result.success()
+                Next.RETRY_LATER -> return Result.retry()
             }
         }
-        return if (retry) Result.retry() else Result.success()
+        return Result.success()
+    }
+
+    private enum class Next { CONTINUE, STOP, RETRY_LATER }
+
+    /** Save what the server said about one SMS, and say whether to go on with the next one. */
+    private fun record(store: Store, settings: Settings, sms: QueuedSms, r: ApiResult): Next {
+        val json = r.json
+        when {
+            r.ok && json?.optBoolean("accepted") == true ->
+                store.markSent(sms.id, matched = json.has("matchedPaymentId") && !json.isNull("matchedPaymentId"),
+                    note = if (json.optBoolean("duplicate")) "server already had it" else null)
+            r.ok -> store.markRefused(sms.id, json?.optString("reason") ?: "refused")
+            r.status == 401 -> { settings.authError = r.error ?: "unauthenticated"; return Next.STOP }
+            r.status == 400 -> store.markRefused(sms.id, r.error ?: "bad request")
+            else -> { store.bumpAttempts(sms.id, r.error ?: "server error ${r.status}"); return Next.RETRY_LATER }
+        }
+        return Next.CONTINUE
     }
 
     companion object {
