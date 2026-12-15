@@ -22,7 +22,6 @@ import java.util.concurrent.Executors
  * this phone has received and what the server did with each. There is deliberately no way to approve a payment here.
  */
 class MainActivity : Activity() {
-    private val io = Executors.newSingleThreadExecutor()
     private lateinit var settings: Settings
     private lateinit var store: Store
 
@@ -47,10 +46,10 @@ class MainActivity : Activity() {
     private fun column(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(40, 40, 40, 40)
-        // Android 15 draws the app behind the status and navigation bars, so pad the screen by their size
+        // Android 15 draws the app behind the status and navigation bars and the camera cutout, so pad the screen by their size
         setOnApplyWindowInsetsListener { v, insets ->
             val bars: IntArray = if (Build.VERSION.SDK_INT >= 30) {
-                val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+                val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
                 intArrayOf(i.left, i.top, i.right, i.bottom)
             } else {
                 @Suppress("DEPRECATION")
@@ -72,58 +71,93 @@ class MainActivity : Activity() {
         val status = text("")
         root.addView(url); root.addView(token)
         lateinit var save: Button
-        save = button("Save and check") {
-            val t = token.text.toString().trim(); val u = url.text.toString().trim()
-            if (!u.startsWith("https://")) { status.text = "The server address must start with https://"; return@button }
-            if (!t.startsWith("p404sms_")) { status.text = "That doesn't look like a device token."; return@button }
-            status.text = "Checking…"
-            save.isEnabled = false   // one check at a time, so an older answer can't undo a newer one
-            io.execute {
-                // same token, and the server already took this phone's key: only the details are left to load
-                val resume = settings.keyRegistered && settings.token == t && settings.serverUrl == u.trimEnd('/') && DeviceKey.exists()
-                val api = Api(settings)
-                val key: ApiResult = if (resume) ApiResult(200, null) else {
-                    settings.nextGeneration()
-                    settings.serverUrl = u; settings.token = t; settings.authError = null; settings.keyRegistered = false
-                    // a new key for this registration; the server keeps its public half and refuses unsigned requests from then on
-                    runCatching { DeviceKey.create(); api.registerKey() }.getOrElse { ApiResult(-1, null) }
-                        .also { if (it.ok) settings.keyRegistered = true }
-                }
-                // the key is accepted; a dropped connection or a server hiccup here is retried, never a reason to drop the key
-                var r = if (key.ok) api.recent() else key
-                var tries = 1
-                while (key.ok && !r.ok && (r.status == 0 || r.status >= 500) && tries < 3) {
-                    Thread.sleep(2_000L * tries); r = api.recent(); tries++
-                }
-                val result = r
-                runOnUiThread {
-                    save.isEnabled = true
-                    when {
-                        result.ok -> {
-                            val d = result.json!!.getJSONObject("device")
-                            settings.deviceLabel = d.optString("label"); settings.deviceWallet = d.optString("wallet")
-                            UploadWorker.schedulePeriodic(this); UploadWorker.kick(this); show()
-                        }
-                        key.ok && (result.status == 0 || result.status >= 500) ->
-                            status.text = "This phone is registered, but its details didn't load. Check the internet connection and press Save and check again."
-                        else -> {
-                            settings.token = null; settings.keyRegistered = false; DeviceKey.delete()
-                            status.text = when {
-                                result.status == -1 -> "This phone couldn't make a signing key. It needs Android 8 or newer with a working screen lock store."
-                                result.error == "key_already_registered" -> "This token is already tied to another phone's key. Ask an admin to reset this phone, then use the new token."
-                                result.error == "invalid_server_url" -> "That server address isn't valid."
-                                result.status == 0 -> "Couldn't reach the server. Check the internet connection."
-                                result.status == 401 -> "The server doesn't know this token, or the phone was turned off by finance."
-                                else -> "The server said: ${result.error ?: result.status}"
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        save = button("Save and check") { onSave(url.text.toString().trim(), token.text.toString().trim(), status, save) }
         root.addView(save)
         root.addView(status)
         setContentView(root)
+    }
+
+    private fun inputProblem(url: String, token: String): String? = when {
+        !url.startsWith("https://") -> "The server address must start with https://"
+        !token.startsWith("p404sms_") -> "That doesn't look like a device token."
+        else -> null
+    }
+
+    private fun onSave(url: String, token: String, status: TextView, save: Button) {
+        inputProblem(url, token)?.let { status.text = it; return }
+        status.text = "Checking…"
+        save.isEnabled = false   // one check at a time, so an older answer can't undo a newer one
+        val id = ++attempt
+        io.execute {
+            // Everything that changes the saved token or key happens here, on the one shared thread, so a check
+            // from before the screen was rebuilt can't undo a newer one.
+            val outcome = register(url, token)
+            if (id != attempt) return@execute
+            val message = settle(outcome)
+            runOnUiThread {
+                if (isDestroyed || id != attempt) return@runOnUiThread
+                save.isEnabled = true
+                if (message == null) show() else status.text = message
+            }
+        }
+    }
+
+    /** The key step's answer, then the details step's answer (the same failure when the key step failed). */
+    private class Outcome(val key: ApiResult, val details: ApiResult)
+
+    private fun register(url: String, token: String): Outcome {
+        val sameToken = settings.token == token && settings.serverUrl == url.trimEnd('/') && DeviceKey.exists()
+        val key = when {
+            sameToken && settings.keyRegistered -> ApiResult(200, null)   // only the details are left to load
+            sameToken -> sendKey()   // the last try may have reached the server: offer the same key again
+            else -> {
+                settings.nextGeneration()
+                settings.serverUrl = url; settings.token = token; settings.authError = null; settings.keyRegistered = false
+                // a new key for this registration; the server keeps its public half and refuses unsigned requests from then on
+                if (runCatching { DeviceKey.create() }.isSuccess) sendKey() else ApiResult(-1, null)
+            }
+        }
+        return Outcome(key, if (key.ok) loadDetails() else key)
+    }
+
+    private fun sendKey(): ApiResult =
+        runCatching { Api(settings).registerKey() }.getOrElse { ApiResult(-1, null) }.also { if (it.ok) settings.keyRegistered = true }
+
+    /** The key is accepted; a dropped connection or a server hiccup here is retried, never a reason to drop the key. */
+    private fun loadDetails(): ApiResult {
+        val api = Api(settings)
+        var r = api.recent()
+        var tries = 1
+        while (!r.ok && transient(r) && tries < 3) {
+            Thread.sleep(2_000L * tries); r = api.recent(); tries++
+        }
+        return r
+    }
+
+    private fun transient(r: ApiResult) = r.status == 0 || r.status >= 500
+
+    /** Save what the server said. Returns the line to show, or null when the phone is ready. Runs on [io]. */
+    private fun settle(o: Outcome): String? {
+        val r = o.details
+        if (r.ok) {
+            val d = r.json!!.getJSONObject("device")
+            settings.deviceLabel = d.optString("label"); settings.deviceWallet = d.optString("wallet")
+            UploadWorker.schedulePeriodic(applicationContext); UploadWorker.kick(applicationContext)
+            return null
+        }
+        if (o.key.ok && transient(r)) return "This phone is registered, but its details didn't load. Check the internet connection and press Save and check again."
+        // no answer to the key step: the server may have taken the key, so keep the token and key and offer the same key next time
+        if (transient(o.key)) return "Couldn't reach the server. Check the internet connection and press Save and check again."
+        settings.token = null; settings.keyRegistered = false; DeviceKey.delete()
+        return failureText(r)
+    }
+
+    private fun failureText(r: ApiResult): String = when {
+        r.status == -1 -> "This phone couldn't make a signing key. It needs Android 8 or newer with a working screen lock store."
+        r.error == "key_already_registered" -> "This token is already tied to another phone's key. Ask an admin to reset this phone, then use the new token."
+        r.error == "invalid_server_url" -> "That server address isn't valid."
+        r.status == 401 -> "The server doesn't know this token, or the phone was turned off by finance."
+        else -> "The server said: ${r.error ?: r.status}"
     }
 
     private lateinit var header: TextView
@@ -189,12 +223,26 @@ class MainActivity : Activity() {
     }
 
     private fun confirmForget() {
+        val unsent = store.pendingCount()
+        val lost = if (unsent > 0) "$unsent SMS haven't been sent yet and will be lost." else "Every SMS has been sent."
         AlertDialog.Builder(this).setTitle("Remove this phone?")
-            .setMessage("The token and the list on this phone are deleted. SMS that haven't been sent yet are lost. Finance should also turn the device off.")
-            .setPositiveButton("Remove") { _, _ -> UploadWorker.cancel(this); settings.forget(); store.clear(); show() }
+            .setMessage("The token and the list on this phone are deleted. $lost Finance should also turn the device off.")
+            .setPositiveButton("Remove") { _, _ -> forget() }
             .setNegativeButton("Cancel", null).show()
     }
 
-    override fun onDestroy() { io.shutdown(); super.onDestroy() }
+    private fun forget() {
+        val id = ++attempt
+        io.execute {
+            UploadWorker.cancel(applicationContext); settings.forget(); store.clear()
+            runOnUiThread { if (!isDestroyed && id == attempt) show() }
+        }
+    }
 
+    companion object {
+        /** One thread for the whole app, shared by every copy of this screen, so checks and removals run in order. */
+        private val io = Executors.newSingleThreadExecutor()
+        /** The newest register or remove action; an older one's answer is dropped. Only changed on the UI thread. */
+        @Volatile private var attempt = 0L
+    }
 }

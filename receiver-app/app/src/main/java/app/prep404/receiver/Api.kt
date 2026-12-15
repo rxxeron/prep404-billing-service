@@ -4,6 +4,8 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.MalformedURLException
+import java.net.URI
+import java.net.URISyntaxException
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -14,8 +16,14 @@ data class ApiResult(val status: Int, val json: JSONObject?) {
     val error: String? get() = json?.optString("error")?.takeIf { it.isNotEmpty() }
 }
 
-/** The receiver routes on prep404-backend's billing service. The token names this phone; [DeviceKey] signs every request. */
+/**
+ * The receiver routes on prep404-backend's billing service. The token names this phone; [DeviceKey] signs every request.
+ * The token and server address are read once, when the Api is made, so every attempt of one job (the clock retry
+ * included) goes to the same server with the same token even if the phone is removed or registered again meanwhile.
+ */
 class Api(private val settings: Settings) {
+    private val token: String? = settings.token
+    private val serverUrl: String = settings.serverUrl
 
     fun ingest(sms: QueuedSms, batteryPct: Int?): ApiResult {
         val body = JSONObject().apply {
@@ -31,11 +39,9 @@ class Api(private val settings: Settings) {
     fun registerKey(): ApiResult = send("POST", "/api/v2/billing/sms/key", JSONObject().put("publicKey", DeviceKey.publicKeyBase64()).toString())
 
     private fun send(method: String, path: String, body: String, retriedClock: Boolean = false): ApiResult {
-        val token = settings.token ?: return ApiResult(401, JSONObject().put("error", "not_registered"))
+        val token = token ?: return ApiResult(401, JSONObject().put("error", "not_registered"))
         if (!DeviceKey.exists()) return ApiResult(401, JSONObject().put("error", "key_missing"))
-        val url = try { URL(settings.serverUrl + path) } catch (e: MalformedURLException) {
-            return ApiResult(400, JSONObject().put("error", "invalid_server_url"))
-        }
+        val url = parseUrl(serverUrl + path) ?: return ApiResult(400, JSONObject().put("error", "invalid_server_url"))
         if (url.protocol != "https") return ApiResult(400, JSONObject().put("error", "server_must_be_https"))
         val ts = System.currentTimeMillis() + settings.clockOffsetMs
         // the key can be removed between exists() and here (phone removed mid-send): report it, don't crash
@@ -69,6 +75,13 @@ class Api(private val settings: Settings) {
             conn.disconnect()
         }
     }
+
+    /** null for an address that isn't a valid absolute URL (spaces, a missing scheme, a bad port). */
+    private fun parseUrl(s: String): URL? =
+        try { URI(s).toURL() }
+        catch (e: URISyntaxException) { null }
+        catch (e: MalformedURLException) { null }
+        catch (e: IllegalArgumentException) { null }
 
     private fun serverDate(h: String): Long? =
         runCatching { SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).parse(h)?.time }.getOrNull()

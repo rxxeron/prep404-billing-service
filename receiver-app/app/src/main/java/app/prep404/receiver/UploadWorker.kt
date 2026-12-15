@@ -25,7 +25,8 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         if (!settings.registered || settings.authError != null) return Result.success()
         val generation = settings.generation
         val store = Store.get(applicationContext)
-        val api = Api(settings)
+        val api = Api(settings)   // made after reading the generation, so it holds the token of that registration
+        if (settings.generation != generation) return Result.success()
         val battery = (applicationContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager)
             ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
         var retry = false

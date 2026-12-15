@@ -30,7 +30,9 @@ class Store private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "receiver.
         )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Only version 1 exists so far. A later schema change bumps the version and migrates here.
+    }
 
     /** Returns false when this SMS was already queued. */
     fun enqueue(p: PaymentSms, smsSender: String, body: String, receivedAt: String): Boolean {
