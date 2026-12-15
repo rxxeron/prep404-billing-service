@@ -13,7 +13,7 @@ data class ApiResult(val status: Int, val json: JSONObject?) {
     val error: String? get() = json?.optString("error")?.takeIf { it.isNotEmpty() }
 }
 
-/** The two receiver routes on prep404-backend's billing service. Every request is signed with the device token. */
+/** The receiver routes on prep404-backend's billing service. The token names this phone; [DeviceKey] signs every request. */
 class Api(private val settings: Settings) {
 
     fun ingest(sms: QueuedSms, batteryPct: Int?): ApiResult {
@@ -26,8 +26,12 @@ class Api(private val settings: Settings) {
 
     fun recent(): ApiResult = send("GET", "/api/v2/billing/sms/recent", "")
 
+    /** First connect: register this phone's public key. The request is signed by that same key. */
+    fun registerKey(): ApiResult = send("POST", "/api/v2/billing/sms/key", JSONObject().put("publicKey", DeviceKey.publicKeyBase64()).toString())
+
     private fun send(method: String, path: String, body: String, retriedClock: Boolean = false): ApiResult {
         val token = settings.token ?: return ApiResult(401, JSONObject().put("error", "not_registered"))
+        if (!DeviceKey.exists()) return ApiResult(401, JSONObject().put("error", "key_missing"))
         val url = URL(settings.serverUrl + path)
         if (url.protocol != "https") return ApiResult(400, JSONObject().put("error", "server_must_be_https"))
         val ts = System.currentTimeMillis() + settings.clockOffsetMs
@@ -35,7 +39,7 @@ class Api(private val settings: Settings) {
             requestMethod = method; connectTimeout = 15_000; readTimeout = 20_000; useCaches = false
             setRequestProperty("x-device-token", token)
             setRequestProperty("x-device-timestamp", ts.toString())
-            setRequestProperty("x-device-signature", RequestSigner.sign(token, ts, body))
+            setRequestProperty("x-device-signature", DeviceKey.sign(RequestSigner.signedText(ts, method, path, body)))
             setRequestProperty("accept", "application/json")
             if (method == "POST") { doOutput = true; setRequestProperty("content-type", "application/json") }
         }

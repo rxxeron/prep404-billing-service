@@ -61,15 +61,19 @@ class MainActivity : Activity() {
             status.text = "Checking…"
             io.execute {
                 settings.serverUrl = u; settings.token = t; settings.authError = null
-                val r = Api(settings).recent()
+                // a new key for this registration; the server keeps its public half and refuses unsigned requests from then on
+                val api = Api(settings)
+                val r = runCatching { DeviceKey.create(); api.registerKey() }.getOrElse { ApiResult(-1, null) }.let { k -> if (k.ok) api.recent() else k }
                 runOnUiThread {
                     if (r.ok) {
                         val d = r.json!!.getJSONObject("device")
                         settings.deviceLabel = d.optString("label"); settings.deviceWallet = d.optString("wallet")
                         UploadWorker.schedulePeriodic(this); UploadWorker.kick(this); show()
                     } else {
-                        settings.token = null
+                        settings.token = null; DeviceKey.delete()
                         status.text = when {
+                            r.status == -1 -> "This phone couldn't make a signing key. It needs Android 8 or newer with a working screen lock store."
+                            r.error == "key_already_registered" -> "This token is already tied to another phone's key. Ask an admin to reset this phone, then use the new token."
                             r.status == 0 -> "Couldn't reach the server. Check the internet connection."
                             r.status == 401 -> "The server doesn't know this token, or the phone was turned off by finance."
                             else -> "The server said: ${r.error ?: r.status}"
@@ -108,9 +112,14 @@ class MainActivity : Activity() {
     private fun refresh() = io.execute {
         val r = Api(settings).recent()
         if (r.ok) {
-            val arr = r.json!!.getJSONArray("sms")
-            val matched = (0 until arr.length()).map { arr.getJSONObject(it) }.filter { it.optBoolean("matched") }.map { it.getString("trxId") }.toSet()
-            settings.deviceWallet?.let { store.applyMatched(it, matched) }
+            val salt = r.json!!.optString("salt")
+            val arr = r.json.getJSONArray("sms")
+            val matchedTags = (0 until arr.length()).map { arr.getJSONObject(it) }.filter { it.optBoolean("matched") }.map { it.getString("tag") }.toSet()
+            settings.deviceWallet?.let { w ->
+                // the server sends tags, not TrxIDs: work out which of this phone's own SMS they stand for
+                val matched = store.recent().filter { it.wallet == w && TrxTag.of(salt, w, it.trxId) in matchedTags }.map { it.trxId }.toSet()
+                store.applyMatched(w, matched)
+            }
             if (settings.authError != null) { settings.authError = null; UploadWorker.kick(this) }
         } else if (r.status == 401) settings.authError = r.error ?: "unauthenticated"
         runOnUiThread { if (::list.isInitialized) render(if (r.status == 0) "Offline: showing what this phone knows." else null) }
@@ -121,7 +130,7 @@ class MainActivity : Activity() {
         val pending = store.pendingCount()
         header.text = listOfNotNull(
             if (!smsAllowed) "SMS permission is off. Allow it in Settings, or payments won't be seen." else null,
-            settings.authError?.let { "The server refused this phone ($it). Sending is paused. Ask finance for a new token, then remove and register the phone again." },
+            settings.authError?.let { "The server refused this phone ($it). Sending is paused. Ask an admin to reset this phone for a new token, then remove and register the phone again." },
             if (pending > 0) "$pending SMS waiting to send." else "Nothing waiting to send.",
             extra,
         ).joinToString("\n")

@@ -1,17 +1,22 @@
 package app.prep404.receiver
 
 import java.security.MessageDigest
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 
 /**
- * Signs a request the way prep404-backend checks it: key = SHA-256(device token),
- * signature = hex HMAC-SHA256(key, "<timestamp ms>\n<raw body>"). The server keeps only the token's hash.
+ * What prep404-backend checks. Every request from a phone that has registered its key carries
+ * x-device-timestamp (ms) and x-device-signature = base64 DER ECDSA-SHA256 over the text below, signed by [DeviceKey].
  */
 object RequestSigner {
-    fun sign(token: String, timestampMs: Long, rawBody: String): String {
-        val key = MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
-        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }
-        return mac.doFinal("$timestampMs\n$rawBody".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-    }
+    fun signedText(timestampMs: Long, method: String, path: String, rawBody: String): String =
+        "$timestampMs\n${method.uppercase()}\n${path.substringBefore('?')}\n$rawBody"
+}
+
+/**
+ * The server's recent list sends no TrxIDs. Each row has a tag: the first 8 hex of SHA-256("salt\nwallet\nTRXID") with a
+ * fresh salt per answer. The phone computes the tag for each SMS it holds and compares.
+ */
+object TrxTag {
+    fun of(salt: String, wallet: String, trxId: String): String =
+        MessageDigest.getInstance("SHA-256").digest("$salt\n$wallet\n${trxId.uppercase()}".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }.take(8)
 }

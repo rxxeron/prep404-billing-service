@@ -10,12 +10,17 @@ What it does:
   ignored and never leave the phone.
 - Queues each one on the phone (one row per wallet + TrxID, so nothing is queued twice) and sends it with WorkManager:
   it waits for internet, retries with growing gaps, and survives restarts. The server also ignores a resend.
-- Signs every request with the device token (HMAC-SHA256, 5-minute window, clock corrected from the server's time).
-  After the first signed request the server refuses unsigned requests for that device.
+- Makes its own signing key (EC P-256) inside the Android Keystore when the phone is registered. The key can't be copied
+  off the phone; only its public half goes to the server, once. Every request is then signed (ECDSA over the time,
+  method, path and body, 5-minute window, clock corrected from the server's time), and the server refuses unsigned
+  requests for that device. So a copied device token on its own can't send SMS or read anything.
+- Never receives TrxIDs from the server. The server's list sends a short tag for each SMS, and the phone works out
+  which of its own SMS each tag stands for.
 - Shows the SMS it has seen and what happened: waiting to send, sent, matched to a payment, or refused by the server.
 - Cannot approve, reject or change any payment. Finance does that in the admin site, and only against an SMS.
 
-Server side: `POST /api/v2/billing/sms/ingest` and `GET /api/v2/billing/sms/recent` in prep404-backend's billing service.
+Server side: `POST /api/v2/billing/sms/key`, `POST /api/v2/billing/sms/ingest` and `GET /api/v2/billing/sms/recent` in
+prep404-backend's billing service.
 
 ## Get the APK
 
@@ -36,14 +41,18 @@ Install: copy the APK to the phone, open it, and allow "Install unknown apps" fo
    `POST /api/v2/management/billing/sms-devices` with `{ "label": "Office bKash phone", "wallet": "bkash", "walletNumber": "01XXXXXXXXX" }`
    (signed in as an admin). The answer has a `token` that starts with `p404sms_`. It is shown once.
 2. On the phone, open Prep404 Receiver, allow SMS, paste the token and keep the server address
-   `https://api.prep404.app`. Tap **Save and check**. The phone's label and wallet appear when the server accepts it.
+   `https://api.prep404.app`. Tap **Save and check**. The phone makes its key and registers it; its label and wallet
+   appear when the server accepts it.
 3. One phone per wallet number. To retire a phone, an admin calls
    `POST /api/v2/management/billing/sms-devices/<id>/disable`, then tap **Remove phone** in the app.
+4. A phone that was wiped, reinstalled or replaced: an admin calls
+   `POST /api/v2/management/billing/sms-devices/<id>/reset-key`. That gives a new token (shown once) and clears the old
+   key; the old token stops working. Remove and register the phone again with the new token.
 
 Keep the phone charged and online. On some phones (Xiaomi, Oppo, Vivo, Samsung) also turn off battery optimisation for
 the app, or the system may delay sending.
 
 ## Tests
 
-`gradle testDebugUnitTest` runs the parser tests (the same SMS cases as the server's) and checks that a signature
-matches what the server computes.
+`gradle testDebugUnitTest` runs the parser tests (the same SMS cases as the server's), checks the signed text and the
+TrxID tag against what the server computes, and round-trips an ECDSA signature.

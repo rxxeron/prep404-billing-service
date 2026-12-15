@@ -45,7 +45,7 @@ class Settings(ctx: Context) {
 
     val registered: Boolean get() = token != null && deviceWallet != null
 
-    fun forget() = prefs.edit().clear().apply()
+    fun forget() { prefs.edit().clear().apply(); DeviceKey.delete() }
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
