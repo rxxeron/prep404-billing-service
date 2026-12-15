@@ -56,3 +56,9 @@ the app, or the system may delay sending.
 
 `gradle testDebugUnitTest` runs the parser tests (the same SMS cases as the server's), checks the signed text and the
 TrxID tag against what the server computes, and round-trips an ECDSA signature.
+
+## Dependencies
+
+Versions live in `gradle/libs.versions.toml`. `gradle/verification-metadata.xml` holds the SHA-256 of every
+dependency, and the build refuses any download that doesn't match. After changing a version, run
+`gradle --write-verification-metadata sha256 testDebugUnitTest assembleDebug` and commit the updated file.

@@ -25,19 +25,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
         with:
           gradle-version: "8.14.3"
-      # One-time: records the checksum of every dependency so later builds refuse a changed download.
-      # Runs only while receiver-app/gradle/verification-metadata.xml is missing; the file is then committed.
-      - name: Write dependency checksums (only while the file is missing)
-        if: hashFiles('receiver-app/gradle/verification-metadata.xml') == ''
-        run: |
-          gradle --write-verification-metadata sha256 testDebugUnitTest assembleDebug --no-daemon
-          gzip -9c gradle/verification-metadata.xml | base64 -w0 | fold -w 3900 > /tmp/vm.b64
-      - name: Show the checksum file in the run notes
-        if: hashFiles('receiver-app/gradle/verification-metadata.xml') != ''
-        # notes are capped at 10 of each kind, so the parts go out as notices, then warnings, then errors
-        run: |
-          n=0; while read -r part || [ -n "$part" ]; do n=$((n+1)); k=notice; [ $n -gt 9 ] && k=warning; [ $n -gt 18 ] && k=error; echo "::$k title=vm-$n::$part"; done < /tmp/vm.b64
-          echo "parts=$n"
       - name: Unit tests and debug APK
         run: gradle testDebugUnitTest assembleDebug --no-daemon
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
