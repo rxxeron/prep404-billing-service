@@ -50,8 +50,6 @@ class Settings(ctx: Context) {
 
     /** Goes up on every removal and new registration, so an upload that started before one stops instead of carrying on. */
     val generation: Long get() = prefs.getLong("generation", 0)
-    fun nextGeneration() { prefs.edit().putLong("generation", generation + 1).commit() }
-
     /**
      * Start a new registration with this address and token. Written to disk before the key is sent, so if the app is
      * killed after the server takes the key, the next Save and check finds the same token and offers the same key again.

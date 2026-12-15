@@ -32,17 +32,3 @@ jobs:
           name: prep404-receiver-debug-apk
           path: receiver-app/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
-
-  # TEMPORARY: read the AAPT2 checksums for macOS and Windows; removed in the next commit
-  aapt2-checksums:
-    runs-on: ubuntu-latest
-    steps:
-      - name: AAPT2 checksums
-        run: |
-          base=https://dl.google.com/android/maven2/com/android/tools/build/aapt2/8.7.3-12006047
-          for os in linux osx windows; do
-            f=aapt2-8.7.3-12006047-$os.jar
-            curl -fsSL -o "$f" "$base/$f"
-            pub=$(curl -fsSL "$base/$f.sha1" | tr -d '[:space:]')
-            echo "::notice title=$os::sha256=$(sha256sum "$f" | cut -d' ' -f1) sha1=$(sha1sum "$f" | cut -d' ' -f1) published_sha1=$pub"
-          done
