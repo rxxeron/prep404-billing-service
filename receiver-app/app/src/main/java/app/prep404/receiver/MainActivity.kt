@@ -71,6 +71,11 @@ class MainActivity : Activity() {
         val url = EditText(this).apply { setText(settings.serverUrl); inputType = InputType.TYPE_TEXT_VARIATION_URI; hint = "Server address" }
         val token = EditText(this).apply { hint = "Device token (starts with p404sms_)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
         val status = text("")
+        // a registration that was started but not finished keeps its token on the phone, so it can be finished without it
+        if (pendingToken() != null) {
+            token.hint = "Leave empty to finish the registration you started"
+            status.text = "A registration on this phone isn't finished. Press Save and check to finish it, or paste a new token to start over."
+        }
         root.addView(url); root.addView(token)
         lateinit var save: Button
         save = button("Save and check") { onSave(url.text.toString().trim(), token.text.toString().trim(), status, save) }
@@ -85,7 +90,10 @@ class MainActivity : Activity() {
         else -> null
     }
 
-    private fun onSave(url: String, token: String, status: TextView, save: Button) {
+    private fun pendingToken(): String? = settings.token?.takeIf { !settings.registered && DeviceKey.exists() }
+
+    private fun onSave(url: String, typed: String, status: TextView, save: Button) {
+        val token = typed.ifEmpty { pendingToken() ?: "" }
         inputProblem(url, token)?.let { status.text = it; return }
         status.text = "Checking…"
         save.isEnabled = false   // one check at a time, so an older answer can't undo a newer one
@@ -117,7 +125,7 @@ class MainActivity : Activity() {
             sameToken && settings.keyRegistered -> ApiResult(200, null)   // only the details are left to load
             sameToken -> sendKey()   // the last try may have reached the server: offer the same key again
             else -> {
-                settings.startRegistration(url, token)
+                if (!settings.startRegistration(url, token)) return Outcome(ApiResult(-2, null), ApiResult(-2, null))
                 // a new key for this registration; the server keeps its public half and refuses unsigned requests from then on
                 if (runCatching { DeviceKey.create() }.isSuccess) sendKey() else ApiResult(-1, null)
             }
@@ -162,6 +170,7 @@ class MainActivity : Activity() {
     }
 
     private fun failureText(r: ApiResult): String = when {
+        r.status == -2 -> "This phone couldn't save the registration. Free up some storage and press Save and check again."
         r.status == -1 -> "This phone couldn't make a signing key. It needs Android 8 or newer with a working screen lock store."
         r.error == "key_already_registered" -> "This token is already tied to another phone's key. Ask an admin to reset this phone, then use the new token."
         r.error == "invalid_server_url" -> "That server address isn't valid."

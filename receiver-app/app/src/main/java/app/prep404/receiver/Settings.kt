@@ -54,9 +54,12 @@ class Settings(ctx: Context) {
      * Start a new registration with this address and token. Written to disk before the key is sent, so if the app is
      * killed after the server takes the key, the next Save and check finds the same token and offers the same key again.
      */
-    fun startRegistration(url: String, newToken: String) {
-        prefs.edit().putLong("generation", generation + 1).putString("server_url", url.trimEnd('/'))
+    fun startRegistration(url: String, newToken: String): Boolean {
+        val saved = prefs.edit().putLong("generation", generation + 1).putString("server_url", url.trimEnd('/'))
             .putString("token", encrypt(newToken)).remove("auth_error").putBoolean("key_registered", false).commit()
+        // not on disk: drop the token from memory too, so a retry can't treat it as the saved one and reuse a key
+        if (!saved) prefs.edit().remove("token").commit()
+        return saved
     }
 
     val registered: Boolean get() = token != null && deviceWallet != null

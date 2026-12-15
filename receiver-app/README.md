@@ -63,7 +63,9 @@ Versions live in `gradle/libs.versions.toml`. `gradle/verification-metadata.xml`
 dependency, and the build refuses any download that doesn't match. After changing a version, run
 `gradle --write-verification-metadata sha256 testDebugUnitTest assembleDebug`. The file covers what Gradle
 downloads as dependencies (libraries and build plugins, AAPT2 for Linux, macOS and Windows), not the Android SDK or the
-Gradle download itself. Before committing it, read the diff: every new checksum should belong to a version you changed,
-and you can check it against the `.sha1` that Maven Central or Google's Maven repository publishes next to the file.
+Gradle download itself. Before committing it, read the diff: every new checksum should belong to a version you changed.
+Check each new one before committing: download that file yourself from the repository that publishes it (Maven Central
+or Google's Maven repository), confirm its SHA-1 matches the `.sha1` published next to it, then compute its SHA-256 and
+confirm it equals the new entry.
 An existing entry that gained a second checksum, or changed, for a version you didn't touch is a reason to stop and
 find out why, not to commit it.
