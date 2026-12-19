@@ -31,7 +31,9 @@ APK, not from the Play Store.
   "Receiver app (Android)" on the PR and download the `prep404-receiver-debug-apk` artifact.
 - **From Android Studio:** open `receiver-app/`, then Build > Build App Bundle(s) / APK(s) > Build APK(s). For the phone
   you keep long-term, use Build > Generate Signed App Bundle / APK with your own key, so later versions install over it.
-  A debug APK from CI is signed with a throwaway key, so a newer one needs the old one removed first.
+  A debug APK from CI is signed with a throwaway key, so a newer one needs the old one removed first. Removing the app
+  deletes its queue: first open it, press **Send now** and wait until nothing is waiting to send. SMS that arrive while
+  the app is removed are not picked up later, so replace it when no payment is expected.
 
 Install: copy the APK to the phone, open it, and allow "Install unknown apps" for the file manager when Android asks.
 

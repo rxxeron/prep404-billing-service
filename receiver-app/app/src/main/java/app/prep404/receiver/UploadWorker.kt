@@ -30,7 +30,7 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         if (settings.generation != generation) return Result.success()
         val battery = (applicationContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager)
             ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
-        for (sms in store.pending()) {
+        for (sms in store.pending(wallet)) {
             if (settings.generation != generation) return Result.success()   // removed or registered again meanwhile
             if (sms.wallet != wallet) continue   // only this phone's wallet is ever sent; setup clears the rest
             val r = api.ingest(sms, battery)

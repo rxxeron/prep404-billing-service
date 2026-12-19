@@ -56,7 +56,7 @@ class Settings(ctx: Context) {
      */
     fun startRegistration(url: String, newToken: String): Boolean {
         val saved = prefs.edit().putLong("generation", generation + 1).putString("server_url", url.trimEnd('/'))
-            .putString("token", encrypt(newToken)).remove("auth_error").putBoolean("key_registered", false).commit()
+            .putString("token", encrypt(newToken)).remove("wallet").remove("label").remove("auth_error").putBoolean("key_registered", false).commit()
         // not on disk: drop the token from memory too, so a retry can't treat it as the saved one and reuse a key
         if (!saved) prefs.edit().remove("token").commit()
         return saved

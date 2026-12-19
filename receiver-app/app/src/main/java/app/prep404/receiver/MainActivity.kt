@@ -125,6 +125,8 @@ class MainActivity : Activity() {
             sameToken && settings.keyRegistered -> ApiResult(200, null)   // only the details are left to load
             sameToken -> sendKey()   // the last try may have reached the server: offer the same key again
             else -> {
+                // drop any key left by an unfinished registration first, so a new token never offers an older key
+                DeviceKey.delete()
                 if (!settings.startRegistration(url, token)) return Outcome(ApiResult(-2, null), ApiResult(-2, null))
                 // a new key for this registration; the server keeps its public half and refuses unsigned requests from then on
                 if (runCatching { DeviceKey.create() }.isSuccess) sendKey() else ApiResult(-1, null)
@@ -219,7 +221,8 @@ class MainActivity : Activity() {
 
     private fun render(extra: String? = null) {
         val smsAllowed = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
-        val pending = store.pendingCount()
+        val wallet = settings.deviceWallet
+        val pending = store.pendingCount(wallet)
         header.text = listOfNotNull(
             if (!smsAllowed) "SMS permission is off. Allow it in Settings, or payments won't be seen." else null,
             settings.authError?.let { "The server refused this phone ($it). Sending is paused. Ask an admin to reset this phone for a new token, then remove and register the phone again." },
@@ -230,6 +233,7 @@ class MainActivity : Activity() {
         list.addAll(store.recent().map { s ->
             val amount = "Tk %.2f".format(s.amountPaisa / 100.0)
             val state = when {
+                s.status == "pending" && s.wallet != wallet -> "Not this phone's wallet, won't be sent"
                 s.status == "pending" -> "Waiting to send" + (if (s.attempts > 0) " (tried ${s.attempts}×: ${s.note})" else "")
                 s.status == "refused" -> "Server refused: ${s.note}"
                 s.matched -> "Matched to a payment"
@@ -241,7 +245,7 @@ class MainActivity : Activity() {
     }
 
     private fun confirmForget() {
-        val unsent = store.pendingCount()
+        val unsent = store.pendingCount(settings.deviceWallet)
         val lost = if (unsent > 0) "$unsent SMS haven't been sent yet and will be lost." else "Every SMS has been sent."
         AlertDialog.Builder(this).setTitle("Remove this phone?")
             .setMessage("The token and the list on this phone are deleted. $lost Finance should also turn the device off.")

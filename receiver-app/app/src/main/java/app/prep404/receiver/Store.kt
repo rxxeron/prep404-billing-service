@@ -43,9 +43,11 @@ class Store private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "receiver.
         return writableDatabase.insertWithOnConflict("sms", null, v, SQLiteDatabase.CONFLICT_IGNORE) != -1L
     }
 
-    fun pending(): List<QueuedSms> = query("status = 'pending'", "id ASC", 100)
+    /** This wallet's unsent SMS, oldest first. Filtered before the limit, so other rows can't fill a batch. */
+    fun pending(wallet: String): List<QueuedSms> = query("status = 'pending' AND wallet = ?", "id ASC", 100, arrayOf(wallet))
     fun recent(): List<QueuedSms> = query(null, "id DESC", 100)
-    fun pendingCount(): Int = DatabaseUtils.queryNumEntries(readableDatabase, "sms", "status = 'pending'").toInt()
+    fun pendingCount(wallet: String?): Int =
+        if (wallet == null) 0 else DatabaseUtils.queryNumEntries(readableDatabase, "sms", "status = 'pending' AND wallet = ?", arrayOf(wallet)).toInt()
 
     fun markSent(id: Long, matched: Boolean, note: String?) = update(id, "sent", note, matched)
     fun markRefused(id: Long, note: String) = update(id, "refused", note, false)
@@ -72,8 +74,8 @@ class Store private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "receiver.
         )
     }
 
-    private fun query(where: String?, order: String, limit: Int): List<QueuedSms> =
-        readableDatabase.query("sms", null, where, null, null, null, order, limit.toString()).use { c ->
+    private fun query(where: String?, order: String, limit: Int, args: Array<String>? = null): List<QueuedSms> =
+        readableDatabase.query("sms", null, where, args, null, null, order, limit.toString()).use { c ->
             buildList {
                 while (c.moveToNext()) add(
                     QueuedSms(
