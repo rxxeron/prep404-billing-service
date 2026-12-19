@@ -46,6 +46,8 @@ class Store private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "receiver.
     /** This wallet's unsent SMS, oldest first. Filtered before the limit, so other rows can't fill a batch. */
     fun pending(wallet: String): List<QueuedSms> = query("status = 'pending' AND wallet = ?", "id ASC", 100, arrayOf(wallet))
     fun recent(): List<QueuedSms> = query(null, "id DESC", 100)
+    /** Every unsent row, whatever its wallet: what removing the phone would delete. */
+    fun unsentCount(): Int = DatabaseUtils.queryNumEntries(readableDatabase, "sms", "status = 'pending'").toInt()
     fun pendingCount(wallet: String?): Int =
         if (wallet == null) 0 else DatabaseUtils.queryNumEntries(readableDatabase, "sms", "status = 'pending' AND wallet = ?", arrayOf(wallet)).toInt()
 

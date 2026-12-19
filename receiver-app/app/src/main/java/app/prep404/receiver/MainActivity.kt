@@ -245,7 +245,7 @@ class MainActivity : Activity() {
     }
 
     private fun confirmForget() {
-        val unsent = store.pendingCount(settings.deviceWallet)
+        val unsent = store.unsentCount()
         val lost = if (unsent > 0) "$unsent SMS haven't been sent yet and will be lost." else "Every SMS has been sent."
         AlertDialog.Builder(this).setTitle("Remove this phone?")
             .setMessage("The token and the list on this phone are deleted. $lost Finance should also turn the device off.")
